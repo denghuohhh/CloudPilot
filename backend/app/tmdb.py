@@ -141,3 +141,79 @@ class TMDBClient:
             }
             data.update(classify_tmdb(data, raw_title=title))
             return data
+
+    async def search_related(self, title: str, limit: int = 12) -> list[dict]:
+        if not self.api_key:
+            return []
+
+        raw_query = clean_title(title)
+        base_query = re.sub(r"[\s._:-]*[0-9]+$", "", raw_query).strip()
+        queries = []
+        for q in (raw_query, base_query):
+            if q and q not in queries:
+                queries.append(q)
+
+        seen = set()
+        items = []
+        async with httpx.AsyncClient(timeout=15) as client:
+            genres = await self._get_genres(client)
+            for query in queries:
+                r = await client.get(
+                    "https://api.themoviedb.org/3/search/multi",
+                    params={
+                        "api_key": self.api_key,
+                        "language": self.language,
+                        "query": query,
+                        "include_adult": "false"
+                    }
+                )
+                if r.status_code != 200:
+                    continue
+
+                for x in r.json().get("results", []):
+                    media_type = x.get("media_type")
+                    if media_type not in ("movie", "tv"):
+                        continue
+                    key = (media_type, x.get("id"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+
+                    title_text = x.get("title") or x.get("name") or ""
+                    original_title = x.get("original_title") or x.get("original_name") or ""
+                    haystack = f"{title_text} {original_title}".lower()
+                    if base_query and base_query.lower() not in haystack:
+                        continue
+
+                    poster_path = x.get("poster_path") or ""
+                    if not poster_path:
+                        continue
+
+                    date = x.get("release_date") or x.get("first_air_date") or ""
+                    genre_names = [genres.get(gid, str(gid)) for gid in x.get("genre_ids", [])]
+                    item = {
+                        "tmdb_id": x.get("id"),
+                        "title": title_text,
+                        "original_title": original_title,
+                        "year": date[:4] if date else "",
+                        "overview": x.get("overview") or "",
+                        "rating": x.get("vote_average") or 0,
+                        "poster": TMDB_IMAGE_BASE + poster_path,
+                        "media_type": media_type,
+                        "original_language": x.get("original_language") or "",
+                        "origin_country": x.get("origin_country") or [],
+                        "genre_names": genre_names,
+                        "popularity": x.get("popularity") or 0,
+                    }
+                    item.update(classify_tmdb({
+                        "media_type": media_type,
+                        "original_language": item["original_language"],
+                        "origin_country": item["origin_country"],
+                        "genre_names": genre_names,
+                        "tmdb_title": title_text,
+                        "tmdb_original_title": original_title,
+                    }, raw_title=title))
+                    items.append(item)
+
+        items.sort(key=lambda x: x.get("popularity", 0), reverse=True)
+        return items[:limit]

@@ -5,9 +5,11 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True)
     password_hash: str
+    avatar: str = ''
     is_admin: bool = False
     disabled: bool = False
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
 class Setting(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     owner_id: int = Field(index=True)
@@ -45,3 +47,18 @@ class CloudSubscription(SQLModel, table=True):
     last_run_at: Optional[datetime] = None
     last_message: str = ''
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class MPBridgeLog(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    owner_id: int = Field(index=True)
+    origin: str = Field(default='', index=True)
+    title: str = Field(default='', index=True)
+    action: str = Field(default='', index=True)
+    handled: bool = Field(default=False, index=True)
+    message: str = ''
+    task_id: str = ''
+    disk_type: str = ''
+    elapsed_ms: int = 0
+    request_json: str = ''
+    response_json: str = ''
+    created_at: datetime = Field(default_factory=datetime.utcnow, index=True)

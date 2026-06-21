@@ -13,6 +13,7 @@ def verify_password(raw: str, hashed: str) -> bool:
 
 def init_db():
     SQLModel.metadata.create_all(engine)
+    ensure_user_columns()
     with Session(engine) as session:
         existing = session.exec(select(User).where(User.username == settings.admin_user)).first()
         if not existing:
@@ -22,14 +23,14 @@ def init_db():
                 is_admin=True
             ))
             session.commit()
-        else:
-            expected_hash = hash_password(settings.admin_password)
-            if existing.password_hash != expected_hash or not existing.is_admin:
-                existing.password_hash = expected_hash
-                existing.is_admin = True
-                existing.disabled = False
-                session.add(existing)
-                session.commit()
+
+def ensure_user_columns():
+    with engine.begin() as conn:
+        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(user)").fetchall()}
+        if "avatar" not in columns:
+            conn.exec_driver_sql("ALTER TABLE user ADD COLUMN avatar VARCHAR DEFAULT ''")
+        if "updated_at" not in columns:
+            conn.exec_driver_sql("ALTER TABLE user ADD COLUMN updated_at DATETIME")
 
 def get_session():
     with Session(engine) as session:

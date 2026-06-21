@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="84" x2="428" y1="72" y2="440" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b452ff"/>
+      <stop offset="1" stop-color="#6b4cff"/>
+    </linearGradient>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="22" stdDeviation="28" flood-color="#7c3cff" flood-opacity=".34"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="#f6f7fb"/>
+  <rect x="82" y="82" width="348" height="348" rx="92" fill="url(#g)" filter="url(#s)"/>
+  <path d="M276 166c52 0 91 29 104 72h-72c-8-12-19-18-34-18-26 0-45 22-45 52s19 52 45 52c15 0 26-6 34-18h72c-13 43-52 72-104 72-70 0-120-45-120-106s50-106 120-106Z" fill="#fff"/>
+</svg>

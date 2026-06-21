@@ -3,92 +3,132 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <meta name="theme-color" content="#f5f7fb"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-title" content="CloudPilot"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+  <meta name="application-name" content="CloudPilot"/>
+  <meta name="format-detection" content="telephone=no"/>
   <title>CloudPilot</title>
-  <link rel="stylesheet" href="/assets/style.css?v=workflow-fix-20260611"/>
+  <link rel="manifest" href="/manifest.webmanifest?v=pwa-1"/>
+  <link rel="icon" href="/assets/icons/cloudpilot.svg?v=pwa-1" type="image/svg+xml"/>
+  <link rel="apple-touch-icon" href="/assets/icons/cloudpilot-180.png?v=pwa-1"/>
+  <link rel="stylesheet" href="/assets/style.css?v=mp-plugin-controls-bridge-20260619"/>
 </head>
-<body>
+<body class="auth-only">
 <div class="app-shell">
-  
   <aside class="sidebar mp-sidebar">
     <div class="mp-logo">
       <div class="mp-logo-icon">C</div>
       <div>
         <div class="mp-logo-title">CloudPilot</div>
-        <div class="mp-logo-sub">v0.9</div>
+        <div class="mp-logo-sub">2.0</div>
       </div>
     </div>
 
     <nav class="side-nav mp-nav">
-      <button data-tab="dashboard">⌂ 仪表盘</button>
-      <button data-tab="search" class="active">⌕ 搜索结果</button>
-
-      <div class="nav-group"><span>发现</span></div>
+      <button data-tab="dashboard" class="active">⌂ 仪表盘</button>
+      <button data-tab="search">🔍 搜索</button>
       <button data-tab="recommend">☆ 推荐</button>
       <button data-tab="explore">◉ 探索</button>
-
-      <div class="nav-group"><span>订阅</span></div>
-      <button data-tab="movies">▣ 电影</button>
-      <button data-tab="tv">▭ 电视剧</button>
-      <button data-tab="workflow">⌘ 工作流</button>
-      <button data-tab="calendar">▣ 日历</button>
-
-      <div class="nav-group"><span>整理</span></div>
-      <button data-tab="tasks">⇩ 下载管理</button>
-      <button data-tab="organize">▱ 媒体整理</button>
-      <button data-tab="files">▰ 文件管理</button>
-
-      <div class="nav-group"><span>系统</span></div>
-      <button data-tab="plugins">▦ 插件</button>
-      <button data-tab="users">♚ 用户管理</button>
+      <button data-tab="tasks">▣ 记录</button>
       <button data-tab="settings">⚙ 设置</button>
     </nav>
+
+    <div class="side-footer cp2-side-footer">
+      <b class="green">● CP优先模式</b><br/>
+      <span>真实接口运行中</span>
+    </div>
 
     <button id="logout" class="plain hidden">退出登录</button>
   </aside>
 
-
   <main class="content">
-    <section id="loginPage" class="login-card hidden">
-      <div class="login-logo">CloudPilot</div>
-      <p>登录后开始搜索和转存网盘资源</p>
-      <input id="username" placeholder="用户名"/>
-      <input id="password" placeholder="密码" type="password"/>
-      <button id="loginBtn" class="primary">登录</button>
-      <p id="loginMsg" class="msg"></p>
+    <section id="loginPage" class="auth-page">
+      <div class="auth-bg" aria-hidden="true"></div>
+      <div class="auth-panel">
+        <div class="auth-lang">CN&nbsp;&nbsp;简体中文</div>
+        <div class="auth-brand">
+          <div class="auth-brand-icon">C</div>
+          <strong>CloudPilot</strong>
+        </div>
+        <p class="auth-subtitle">登录后开始搜索、识别和归类转存</p>
+        <label class="auth-field">
+          <span>用户名</span>
+          <input id="username" autocomplete="username" placeholder="用户名"/>
+        </label>
+        <label class="auth-field auth-password-field">
+          <span>密码</span>
+          <input id="password" autocomplete="current-password" placeholder="密码" type="password"/>
+          <button id="togglePassword" type="button" aria-label="显示或隐藏密码">◉</button>
+        </label>
+        <label class="auth-remember">
+          <input id="rememberLogin" type="checkbox" checked/>
+          <span>保持登录</span>
+        </label>
+        <button id="loginBtn" class="auth-login-btn" type="button"><span>↪</span>登录</button>
+        <p id="loginMsg" class="auth-msg"></p>
+      </div>
     </section>
 
-    <div id="mainPage">
-      
-      
+    <div id="mainPage" class="hidden">
+      <div class="app-topbar">
+        <button id="sidebarToggle" class="top-icon-btn" title="收起侧栏">☰</button>
+        <button id="openGlobalSearch" class="global-search-trigger" title="搜索">⌕</button>
+        <div class="cp2-page-title">
+          <h1 id="pageTitle">仪表盘</h1>
+          <p id="pageDesc">资源决策总览</p>
+        </div>
+        <button id="profileButton" class="profile-button" title="个人信息">
+          <span id="profileAvatar" class="profile-avatar">C</span>
+          <span id="profileName">admin</span>
+        </button>
+        <div id="userDropdown" class="user-dropdown">
+          <div class="drop-head"><b id="dropUserName">admin</b><br/><span class="muted">Administrator · CP优先模式</span></div>
+          <button class="drop-item" type="button" data-profile-action="open">个人中心 <span>›</span></button>
+          <button class="drop-item" type="button" data-tab-shortcut="logs">全局日志 <span>›</span></button>
+          <button class="drop-item" type="button" data-tab-shortcut="settings">系统设置 <span>›</span></button>
+          <button class="drop-item" type="button" id="dropdownLogout">退出登录 <span>↪</span></button>
+        </div>
+      </div>
+
       <section id="tab-media" class="tab hidden">
         <div id="mediaDetail" class="media-detail-page">
           <div class="list-card">请选择一个媒体</div>
         </div>
       </section>
 
-<section id="tab-dashboard" class="tab hidden">
-        <div class="page-head"><h2>仪表盘</h2></div>
-        <div class="placeholder-grid">
-          <div class="placeholder-card"><strong>搜索次数</strong><span id="dashSearchCount">--</span></div>
-          <div class="placeholder-card"><strong>成功转存</strong><span id="dashSaveSuccessCount">--</span></div>
-          <div class="placeholder-card"><strong>订阅任务</strong><span id="dashSubCount">--</span></div>
-          <div class="placeholder-card"><strong>可转存网盘</strong><span id="dashSavableDriveCount">--</span></div>
+      <section id="tab-dashboard" class="tab">
+        <div class="page-head cp2-inline-head"><h2>资源决策总览</h2></div>
+        <div id="dashboardStats" class="dashboard-grid">
+          <div class="metric-card"><span>今日搜索</span><strong>--</strong><em>真实搜索记录</em></div>
+          <div class="metric-card"><span>成功转存</span><strong>--</strong><em>网盘保存完成</em></div>
+          <div class="metric-card"><span>MP 接管</span><strong>--</strong><em>桥接成功处理</em></div>
+          <div class="metric-card"><span>已配置网盘</span><strong>--</strong><em>可用转存目标</em></div>
+        </div>
+        <div class="dashboard-panels">
+          <section class="ios-panel">
+            <div class="panel-title"><strong>最近活动</strong><span>搜索、转存、桥接</span></div>
+            <div id="dashboardRecent" class="activity-list"></div>
+          </section>
+          <section class="ios-panel">
+            <div class="panel-title"><strong>系统状态</strong><span>当前真实接口</span></div>
+            <div id="dashboardSystem" class="system-list"></div>
+          </section>
         </div>
       </section>
 
-      
       <section id="tab-recommend" class="tab hidden">
         <div class="top-search">
           <input id="globalSearchKeyword" placeholder="搜索影视资源"/>
           <button id="globalSearchBtn" class="secondary">搜索</button>
         </div>
-
         <div id="recommendSections" class="recommend-page">
           <div class="list-card">正在加载推荐内容...</div>
         </div>
       </section>
 
-      
       <section id="tab-explore" class="tab hidden">
         <div class="top-search">
           <input id="exploreSearchKeyword" placeholder="搜索影视资源"/>
@@ -138,16 +178,15 @@
         <div id="discoverGrid" class="poster-grid"></div>
       </section>
 
-      <section id="tab-movies" class="tab hidden"><div class="empty-page"><h2>电影订阅</h2><p>后续接入电影订阅规则。</p></div></section>
-      <section id="tab-tv" class="tab hidden"><div class="empty-page"><h2>电视剧订阅</h2><p>后续接入电视剧订阅规则。</p></div></section>
-      <section id="tab-workflow" class="tab hidden"><div class="empty-page"><h2>工作流</h2><p>后续接入自动搜索、转存、整理、通知流程。</p></div></section>
-      <section id="tab-calendar" class="tab hidden"><div class="empty-page"><h2>日历</h2><p>后续接入剧集更新日历。</p></div></section>
-      <section id="tab-organize" class="tab hidden"><div class="empty-page"><h2>媒体整理</h2><p>后续接入转存后整理、命名、归类。</p></div></section>
-      <section id="tab-files" class="tab hidden"><div class="empty-page"><h2>文件管理</h2><p>后续接入网盘文件浏览。</p></div></section>
-      <section id="tab-plugins" class="tab hidden"><div class="empty-page"><h2>插件</h2><p>后续接入插件市场和插件配置。</p></div></section>
-      <section id="tab-users" class="tab hidden"><div class="empty-page"><h2>用户管理</h2><p>后续接入用户、权限、Token。</p></div></section>
+      <section id="tab-logs" class="tab hidden">
+        <div class="page-head page-head-row">
+          <h2>全局日志</h2>
+          <button id="refreshGlobalLogs" class="secondary">刷新</button>
+        </div>
+        <div id="globalLogs" class="activity-list global-log-list"></div>
+      </section>
 
-<section id="tab-search" class="tab">
+      <section id="tab-search" class="tab hidden">
         <div class="hero">
           <p class="eyebrow">CloudPilot</p>
           <h2>发现资源，自动识别，归类转存。</h2>
@@ -157,6 +196,55 @@
           </div>
           <p id="searchMsg" class="msg"></p>
         </div>
+
+        <section id="searchLanding" class="search-landing">
+          <div class="search-panel search-focus-panel">
+            <div class="panel-title">
+              <div>
+                <span>搜索入口</span>
+                <strong>从左上角开始</strong>
+              </div>
+              <button class="primary" onclick="openSearchModal()">打开搜索</button>
+            </div>
+            <div id="searchQuickChips" class="search-chip-row"></div>
+          </div>
+
+          <div class="search-landing-grid">
+            <div class="search-panel">
+              <div class="panel-title">
+                <div>
+                  <span>最近搜索</span>
+                  <strong>继续上次查找</strong>
+                </div>
+              </div>
+              <div id="searchLandingRecent" class="landing-recent-list"></div>
+            </div>
+
+            <div class="search-panel">
+              <div class="panel-title">
+                <div>
+                  <span>网盘状态</span>
+                  <strong id="searchDriveSummary">读取中</strong>
+                </div>
+              </div>
+              <div id="searchDriveChips" class="drive-mini-list"></div>
+            </div>
+          </div>
+
+          <div class="search-flow-row">
+            <div class="flow-card"><span>1</span><strong>识别</strong><em>匹配影片与海报</em></div>
+            <div class="flow-card"><span>2</span><strong>筛选</strong><em>区分可转存资源</em></div>
+            <div class="flow-card"><span>3</span><strong>转存</strong><em>写入目标目录</em></div>
+          </div>
+        </section>
+
+        <section id="mediaCandidatesWrap" class="media-candidates hidden">
+          <div class="candidate-head">
+            <h3>相似资源</h3>
+            <span id="mediaCandidatesCount">0</span>
+          </div>
+          <div id="mediaCandidatesGrid" class="media-candidate-grid"></div>
+        </section>
 
         <div id="filterCard" class="filter-panel hidden">
           <details>
@@ -171,8 +259,8 @@
           </details>
 
           <div class="segment">
-            <button id="configuredTabBtn" class="active">可转存 <span id="configuredCount">0</span></button>
-            <button id="unconfiguredTabBtn">其它资源 <span id="unconfiguredCount">0</span></button>
+            <button id="configuredTabBtn" class="active">可以转存 <span id="configuredCount">0</span></button>
+            <button id="unconfiguredTabBtn">不可转存 <span id="unconfiguredCount">0</span></button>
           </div>
         </div>
 
@@ -187,50 +275,79 @@
 
       <section id="tab-tasks" class="tab hidden">
         <div class="page-head">
-          <h2>转存记录</h2>
+          <h2>统一任务中心</h2>
           <button id="reloadTasks" class="secondary">刷新</button>
         </div>
+        <div id="taskSummary" class="task-summary-grid"></div>
         <div id="tasks" class="list-card"></div>
       </section>
 
-      <section id="tab-subs" class="tab hidden">
-        <div class="page-head">
-          <h2>订阅</h2>
-        </div>
-        <div class="settings-card">
-          <input id="subKeyword" placeholder="订阅关键词"/>
-          <select id="subDisk">
-            <option value="all">全部网盘</option>
-            <option value="quark">夸克</option>
-            <option value="115">115</option>
-            <option value="aliyun">阿里</option>
-            <option value="uc">UC</option>
-            <option value="baidu">百度</option>
-            <option value="tianyi">天翼</option>
-            <option value="xunlei">迅雷</option>
-            <option value="mobile">移动云盘</option>
-            <option value="123">123云盘</option>
-          </select>
-          <input id="subTarget" placeholder="目标目录ID/FID，可留空"/>
-          <button id="addSubBtn" class="primary">添加订阅</button>
-        </div>
-        <div id="subs" class="list-card"></div>
-      </section>
-
-      
-      
       <section id="tab-settings" class="tab hidden">
         <div class="settings-tabs">
           <button class="settings-tab active" data-setting-tab="system" onclick="switchSettingsTab('system')">☰ 系统</button>
           <button class="settings-tab" data-setting-tab="interface" onclick="switchSettingsTab('interface')">⌘ 接口</button>
+          <button class="settings-tab" data-setting-tab="source" onclick="switchSettingsTab('source')">⌕ 搜索源</button>
           <button class="settings-tab" data-setting-tab="drives" onclick="switchSettingsTab('drives')">▣ 网盘</button>
+          <button class="settings-tab" data-setting-tab="media" onclick="switchSettingsTab('media')">▤ 播放器</button>
+          <button class="settings-tab" data-setting-tab="plugin" onclick="switchSettingsTab('plugin')">▧ 插件</button>
           <button class="settings-tab" data-setting-tab="notify" onclick="switchSettingsTab('notify')">♟ 通知</button>
+        </div>
+
+        <div id="settings-plugin" class="settings-panel hidden">
+          <div class="settings-block">
+            <div class="setting-block-title">
+              <div>
+                <h3>CloudPilot 插件</h3>
+                <p class="setting-desc">这里预留给 CP 自己的插件生态。MP 与 CP 的交互策略全部在 MoviePilot 的 CloudPilotBridge 插件里配置。</p>
+              </div>
+              <span class="status-pill">规划中</span>
+            </div>
+            <div class="plugin-ecosystem-grid">
+              <div class="plugin-ecosystem-card active">
+                <strong>MP 桥接日志</strong>
+                <span>只读审计</span>
+                <p>记录 MoviePilot 插件调用 CP 决策接口后的接管、放行、异常和耗时。</p>
+              </div>
+              <div class="plugin-ecosystem-card">
+                <strong>任务插件</strong>
+                <span>规划中</span>
+                <p>后续承载定时任务、资源巡检和批处理能力。</p>
+              </div>
+              <div class="plugin-ecosystem-card">
+                <strong>通知插件</strong>
+                <span>规划中</span>
+                <p>后续扩展企业微信、Telegram、飞书等通知通道。</p>
+              </div>
+            </div>
+          </div>
+          <div class="settings-block">
+            <div class="setting-block-title">
+              <div>
+                <h3>MP 桥接状态</h3>
+                <p class="setting-desc">工作模式、安全兜底、CP 地址和密钥请在 MoviePilot 的 CloudPilotBridge 插件中配置。</p>
+              </div>
+              <span id="mpBridgeConnectionStatus">读取中</span>
+              <button id="reloadMpLogs" class="secondary" type="button">刷新</button>
+            </div>
+            <div class="mp-log-toolbar">
+              <input id="mpBridgeLogKeyword" placeholder="关键词搜索（标题 / TMDB ID / 事件）"/>
+              <select id="mpBridgeLogFilter">
+                <option value="all">全部级别</option>
+                <option value="handled">已接管</option>
+                <option value="passed">已放行</option>
+                <option value="error">异常/失败</option>
+                <option value="hybrid">并行双轨</option>
+              </select>
+            </div>
+            <div id="mpBridgeLogSummary" class="mp-log-summary"></div>
+            <div id="mpBridgeLogs" class="mp-log-list"></div>
+          </div>
         </div>
 
         <div id="settings-system" class="settings-panel">
           <div class="settings-block">
             <h3>识别策略</h3>
-            <p class="setting-desc">后续接入标题清洗、语言、地区、媒体类型优先级。</p>
+            <p class="setting-desc">当前按标题清洗、MediaObject 和质量权重完成识别与排序。</p>
 
             <div class="setting-row muted-row">
               <div>
@@ -243,9 +360,15 @@
             <div class="setting-row muted-row">
               <div>
                 <strong>媒体识别</strong>
-                <span>优先 TMDB，未命中时使用标题聚合</span>
+                <span>按下方 Provider 输出统一 MediaObject</span>
               </div>
-              <span class="status-pill">已启用</span>
+              <span class="status-pill">MediaObject</span>
+            </div>
+
+            <div class="settings-block compact-block">
+              <h3>质量权重</h3>
+              <p class="setting-desc">拖动调整资源排序优先级。</p>
+              <div id="weightOrderList" class="weight-order-list"></div>
             </div>
           </div>
         </div>
@@ -253,34 +376,143 @@
         <div id="settings-interface" class="settings-panel hidden">
           <div class="settings-block">
             <h3>接口配置</h3>
-            <p class="setting-desc">配置搜索、识别、媒体信息等外部接口。</p>
-
-            <div class="setting-row">
-              <div>
-                <strong>PanSou 地址</strong>
-                <span>网盘搜索服务地址</span>
-              </div>
-              <input id="pansou_base_url" placeholder="http://192.168.10.11:8100"/>
-            </div>
+            <p class="setting-desc">配置搜索和全局媒体数据来源。推荐、探索、详情、资源识别都会使用同一个来源。</p>
 
             <div class="setting-row">
               <div>
                 <strong>TMDB API Key</strong>
-                <span>用于识别媒体、海报、简介、评分</span>
+                <span>选择 TMDB API 时必填；推荐、探索、详情和海报都直接走 TMDB</span>
               </div>
               <input id="tmdb_api_key" placeholder="TMDB API Key"/>
+            </div>
+
+            <div class="setting-row recognition-source-row">
+              <div>
+                <strong>媒体数据源</strong>
+                <span>二选一：CloudPilot 直连 TMDB，或统一调用 MoviePilot 的媒体数据</span>
+              </div>
+              <label class="source-switch">
+                <input id="use_moviepilot_recognition" type="checkbox"/>
+                <span class="source-switch-track"></span>
+                <span class="source-switch-text">
+                  <strong data-source-label>TMDB API</strong>
+                  <small data-source-desc>CloudPilot 直接调用 TMDB</small>
+                </span>
+              </label>
+              <input id="recognition_provider" type="hidden" value="tmdb"/>
+            </div>
+
+            <div class="setting-row mp-recognition-field">
+              <div>
+                <strong>MoviePilot 地址</strong>
+                <span>选择 MoviePilot 数据源后使用</span>
+              </div>
+              <input id="moviepilot_base_url" placeholder="http://192.168.10.11:3000"/>
+            </div>
+
+            <div class="setting-row mp-recognition-field">
+              <div>
+                <strong>MoviePilot API Token</strong>
+                <span>选择 MoviePilot 数据源后必填；MP 已接入 TMDB</span>
+              </div>
+              <input id="moviepilot_api_token" type="password" placeholder="MoviePilot API Token"/>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>MP 桥接密钥</strong>
+                <span>MoviePilot 插件调用 CloudPilot 决策接口时使用</span>
+              </div>
+              <input id="mp_api_key" placeholder="建议填写一串随机字符"/>
             </div>
 
             <div class="setting-row muted-row">
               <div>
                 <strong>更多接口</strong>
-                <span>后续可放豆瓣、Bangumi、字幕、AI识别等接口</span>
+                <span>后续可放豆瓣、Bangumi、字幕、AI 识别等接口</span>
               </div>
               <span class="status-pill">规划中</span>
             </div>
 
             <div class="setting-actions">
               <button id="saveInterfaceSettings" class="primary">保存</button>
+              <button id="saveSettings" class="primary hidden">保存</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="settings-source" class="settings-panel hidden">
+          <div class="settings-block">
+            <div class="setting-block-title">
+              <div>
+                <h3>搜索源管理</h3>
+                <p class="setting-desc">PanSou 是当前真实搜索 Provider。后续网盘搜索、Telegram、资源站都从这里扩展。</p>
+              </div>
+              <button id="saveSourceSettings" class="primary" type="button">保存</button>
+            </div>
+
+            <div class="source-list">
+              <div class="source-row active">
+                <div>
+                  <b>PanSou</b>
+                  <p class="muted">网盘聚合搜索源 · 已启用</p>
+                </div>
+                <div class="source-actions">
+                  <span class="badge">真实接口</span>
+                </div>
+              </div>
+              <div class="source-row muted">
+                <div>
+                  <b>Telegram Source</b>
+                  <p class="muted">频道 / 机器人资源源 · 规划中</p>
+                </div>
+                <div class="source-actions"><span class="status-pill">未启用</span></div>
+              </div>
+              <div class="source-row muted">
+                <div>
+                  <b>资源站 Provider</b>
+                  <p class="muted">资源站、论坛和索引接口 · 规划中</p>
+                </div>
+                <div class="source-actions"><span class="status-pill">未启用</span></div>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>PanSou 地址</strong>
+                <span>当前资源搜索服务地址</span>
+              </div>
+              <input id="pansou_base_url" placeholder="http://192.168.10.11:8100"/>
+            </div>
+          </div>
+        </div>
+
+        <div id="settings-media" class="settings-panel hidden">
+          <div class="settings-block">
+            <div class="group-title media-server-title">
+              <div>
+                <h3>播放器配置</h3>
+                <p>用于 CP 页面中的播放、跳转和外部播放器唤起。当前先用飞牛影视跑通。</p>
+              </div>
+            </div>
+
+            <div id="mediaServerOverview" class="media-server-overview">
+              <div class="activity-empty">正在读取媒体服务器配置...</div>
+            </div>
+
+            <div class="media-server-footer-actions">
+              <button id="saveMediaServerList" class="primary" type="button">▣ 保存</button>
+              <div class="media-add-menu">
+                <button id="addMediaServerBtn" class="secondary media-add-button" type="button">＋</button>
+                <div id="mediaServerTypeMenu" class="media-type-menu hidden">
+                  <button data-media-server-type="trimemedia" type="button">飞牛影视</button>
+                  <button data-media-server-type="emby" type="button" disabled>Emby</button>
+                  <button data-media-server-type="jellyfin" type="button" disabled>Jellyfin</button>
+                  <button data-media-server-type="plex" type="button" disabled>Plex</button>
+                  <button data-media-server-type="linkding" type="button" disabled>绿联影视</button>
+                  <button data-media-server-type="custom" type="button" disabled>自定义</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -305,14 +537,12 @@
                   <option value="123">123云盘</option>
                 </select>
                 <button id="addDriveBtn" class="secondary">添加</button>
+                <button id="saveDriveSettings" class="primary compact-save">保存</button>
               </div>
             </div>
 
             <div id="driveCards" class="drive-cards"></div>
-
-            <div class="setting-actions">
-              <button id="saveDriveSettings" class="primary">保存</button>
-            </div>
+            <div id="driveSettings" class="drive-cards hidden"></div>
           </div>
 
           <div class="settings-block">
@@ -324,62 +554,136 @@
 
         <div id="settings-notify" class="settings-panel hidden">
           <div class="settings-block">
-            <h3>通知渠道</h3>
-            <p class="setting-desc">先保留 Webhook，后续可扩展企业微信、飞书、Telegram、通知模板、通知范围。</p>
+            <h3>企业微信</h3>
+            <p class="setting-desc">复刻 MP 的企业微信自建应用通知。现阶段先支持配置和测试发送，转存结果会自动使用这里的配置。</p>
 
             <div class="setting-row">
               <div>
-                <strong>通知 Webhook</strong>
-                <span>企业微信 / 飞书 / Telegram 网关</span>
+                <strong>启用企业微信</strong>
+                <span>启用后通知优先通过企业微信发送</span>
               </div>
-              <input id="notify_webhook" placeholder="Webhook URL"/>
+              <label class="switch-line"><input id="wechat_enabled" type="checkbox"/> 启用</label>
+            </div>
+
+            <div class="setting-grid">
+              <label>企业 ID<input id="wechat_corpid" placeholder="CorpID"/></label>
+              <label>AgentId<input id="wechat_app_id" placeholder="自建应用 AgentId"/></label>
+              <label>Secret<input id="wechat_app_secret" type="password" placeholder="自建应用 Secret"/></label>
+              <label>接收用户<input id="wechat_to_user" placeholder="@all 或企业微信 UserID"/></label>
+              <label>代理地址<input id="wechat_proxy" placeholder="https://qyapi.weixin.qq.com"/></label>
+              <label>Webhook<input id="notify_webhook" placeholder="备用 Webhook URL"/></label>
+              <label>Token<input id="wechat_token" placeholder="接收消息用，可先留空"/></label>
+              <label>EncodingAESKey<input id="wechat_encoding_aeskey" placeholder="接收消息用，可先留空"/></label>
             </div>
 
             <div class="setting-actions">
               <button id="saveNotifySettings" class="primary">保存</button>
-              <button id="testNotify" class="secondary">测试通知</button>
+              <button id="testNotify" class="secondary">测试企业微信</button>
             </div>
             <p id="settingsMsg" class="msg"></p>
           </div>
 
           <div class="settings-block">
             <h3>通知模板</h3>
-            <p class="setting-desc">后续接入资源入库、转存成功、订阅命中、失败告警等模板。</p>
-
+            <p class="setting-desc">通知围绕搜索、转存、MP 桥接和失败告警。</p>
             <div class="notify-template-row">
               <div class="notify-template-card">资源入库 <span>待接入</span></div>
               <div class="notify-template-card">资源下载 <span>待接入</span></div>
-              <div class="notify-template-card">订阅命中 <span>待接入</span></div>
+              <div class="notify-template-card">桥接接管 <span>已接入</span></div>
               <div class="notify-template-card">失败告警 <span>待接入</span></div>
             </div>
           </div>
         </div>
       </section>
-
-
     </div>
   </main>
 </div>
 
-<script src="/assets/app.js?v=workflow-fix-20260611"></script>
+<div id="globalSearchOverlay" class="search-overlay hidden">
+  <div class="search-modal" role="dialog" aria-modal="true" aria-label="全局搜索">
+    <div class="modal-search-bar">
+      <span>⌕</span>
+      <input id="modalSearchInput" placeholder="搜索电影、剧集以及更多..."/>
+      <button id="modalSearchSubmit" title="搜索">⌕</button>
+    </div>
+    <div class="modal-section-title">最近搜索</div>
+    <div id="modalRecentSearches" class="modal-recent-searches"></div>
+    <div class="modal-shortcuts">
+      <span><b>Esc</b> 关闭</span>
+      <span><b>Enter</b> 搜索</span>
+    </div>
+  </div>
+</div>
 
-<script>
-window.switchSettingsTab=function(tab){
-  document.querySelectorAll('.settings-tab').forEach(function(b){
-    b.classList.remove('active');
-  });
+<div id="profileOverlay" class="profile-overlay hidden">
+  <div class="profile-modal" role="dialog" aria-modal="true" aria-label="个人信息">
+    <div class="profile-modal-head">
+      <div>
+        <span>CloudPilot</span>
+        <h3>个人信息</h3>
+      </div>
+      <button id="closeProfile" class="top-icon-btn" type="button">×</button>
+    </div>
+    <div class="profile-editor">
+      <label class="avatar-editor">
+        <span id="profilePreviewAvatar" class="profile-preview-avatar">C</span>
+        <input id="avatarUpload" type="file" accept="image/*"/>
+        <em>更换头像</em>
+      </label>
+      <label class="profile-field">用户名<input id="profileUsername" autocomplete="username"/></label>
+      <button id="saveProfile" class="primary" type="button">保存个人信息</button>
+    </div>
+    <div class="password-editor">
+      <h4>修改密码</h4>
+      <label class="profile-field">旧密码<input id="oldPassword" type="password" autocomplete="current-password"/></label>
+      <label class="profile-field">新密码<input id="newPassword" type="password" autocomplete="new-password"/></label>
+      <button id="savePassword" class="secondary" type="button">更新密码</button>
+    </div>
+    <p id="profileMsg" class="msg"></p>
+  </div>
+</div>
 
-  var btn=document.querySelector('.settings-tab[data-setting-tab="'+tab+'"]');
-  if(btn) btn.classList.add('active');
+<div id="mediaServerModal" class="modal-mask hidden">
+  <div class="modal-card media-server-modal-card" role="dialog" aria-modal="true" aria-label="媒体服务器配置">
+    <div class="modal-head">
+      <span class="modal-head-icon">⚙</span>
+      <div class="modal-head-title">
+        <h3>配置</h3>
+        <span id="mediaServerModalTitle">服务器</span>
+      </div>
+      <button id="closeMediaServerModal" class="top-icon-btn" type="button">×</button>
+    </div>
 
-  document.querySelectorAll('.settings-panel').forEach(function(p){
-    p.classList.add('hidden');
-  });
+    <label class="switch-line media-modal-switch"><input id="mediaserver_enabled" type="checkbox"/> 启用媒体服务器</label>
+    <input id="mediaserver_type" type="hidden" value="trimemedia"/>
+    <div class="media-server-form-grid">
+      <label class="mp-field"><span>名称</span><input id="mediaserver_name" placeholder="服务器"/></label>
+      <label class="mp-field"><span>地址</span><input id="trimemedia_host" placeholder="http(s)://ip:port"/></label>
+      <label class="mp-field"><span>外网播放地址</span><input id="trimemedia_play_host" placeholder="http(s)://domain:port"/></label>
+      <label class="mp-field"><span>用户名</span><input id="trimemedia_username" placeholder="飞牛影视用户名"/></label>
+      <label class="mp-field"><span>密码</span><input id="trimemedia_password" type="password" placeholder="飞牛影视密码"/></label>
+      <div class="mp-field media-library-picker-field">
+        <span>同步媒体库</span>
+        <button id="toggleMediaLibraryPicker" class="media-library-select" type="button">
+          <span id="mediaLibrarySelectedText">全部</span>
+          <em>⌄</em>
+        </button>
+        <button id="refreshMediaLibraries" class="media-library-refresh" type="button">↻</button>
+        <div id="mediaLibraryPicker" class="media-library-picker hidden">
+          <label><input type="checkbox" value="all"/> 全部</label>
+        </div>
+        <small>只有选中的媒体库才会被同步</small>
+      </div>
+    </div>
+    <div class="media-modal-result" id="mediaServerModalResult"></div>
+    <div class="modal-actions">
+      <button id="deleteMediaServer" class="secondary danger-text" type="button">删除</button>
+      <button id="testMediaServer" class="secondary" type="button">测试</button>
+      <button id="saveMediaServerSettings" class="primary compact-save" type="button">▣ 确认</button>
+    </div>
+  </div>
+</div>
 
-  var panel=document.getElementById('settings-'+tab);
-  if(panel) panel.classList.remove('hidden');
-};
-</script>
-
+<script src="/assets/app.js?v=mp-plugin-controls-bridge-20260619"></script>
 </body>
 </html>

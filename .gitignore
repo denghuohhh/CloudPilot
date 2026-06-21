@@ -24,6 +24,14 @@ venv/
 *.bak
 *.bak*
 *.log
+*.zip
+*.tar
+*.tar.gz
+
+# Local review/reference copies
+doc_review/
+source_review/
+.pycache_tmp/
 
 # Frontend dependencies/build output, if added later
 node_modules/
