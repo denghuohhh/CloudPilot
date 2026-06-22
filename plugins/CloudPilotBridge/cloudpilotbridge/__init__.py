@@ -16,7 +16,7 @@ class CloudPilotBridge(_PluginBase):
     plugin_name = "CloudPilot Bridge"
     plugin_desc = "让 MoviePilot 在下载前按 CP 优先、并行双轨或 MP 优先模式协同 CloudPilot。"
     plugin_icon = "https://raw.githubusercontent.com/denghuohhh/CloudPilot/main/icon.png"
-    plugin_version = "1.4.1"
+    plugin_version = "1.4.2"
     plugin_author = "CloudPilot"
     plugin_order = 15
     auth_level = 1
@@ -481,11 +481,13 @@ class CloudPilotBridge(_PluginBase):
                         title,
                         notice=self._conversation_success_notice(data),
                         markers=("未搜索到需要的资源", "已添加订阅", "开始下载"),
+                        decision=data,
                     )
                 else:
                     self._remember_suppressed_followup_title(
                         title,
                         markers=("已添加订阅",),
+                        decision=data,
                     )
             elif cp_result.get("ok"):
                 action = "download-passed"
@@ -605,14 +607,35 @@ class CloudPilotBridge(_PluginBase):
     def _remember_suppressed_no_result_title(self, title: str, notice: str = ""):
         self._remember_suppressed_followup_title(title, notice=notice, markers=("未搜索到需要的资源",))
 
-    def _remember_suppressed_followup_title(self, title: str, notice: str = "", markers: tuple[str, ...] = ("未搜索到需要的资源",)):
-        key = self._normalize_title(title)
-        if key:
-            item = {
-                "time": datetime.utcnow(),
-                "notice": notice or "CloudPilot 已完成资源转存，MoviePilot 不再重复下载",
-                "markers": list(markers),
-            }
+    def _remember_suppressed_followup_title(
+        self,
+        title: str,
+        notice: str = "",
+        markers: tuple[str, ...] = ("未搜索到需要的资源",),
+        decision: Optional[dict] = None,
+    ):
+        decision = decision or {}
+        notification = decision.get("notification") if isinstance(decision.get("notification"), dict) else {}
+        media = decision.get("media_object") if isinstance(decision.get("media_object"), dict) else {}
+        keys = {
+            title,
+            decision.get("title"),
+            notification.get("title"),
+            notification.get("media_title"),
+            notification.get("resource_title"),
+            media.get("title"),
+        }
+        if media.get("title") and media.get("year"):
+            keys.add(f"{media.get('title')} ({media.get('year')})")
+        item = {
+            "time": datetime.utcnow(),
+            "notice": notice or self._conversation_success_notice(decision) or "CloudPilot 已完成资源转存，MoviePilot 不再重复下载",
+            "markers": list(markers),
+        }
+        for value in keys:
+            key = self._normalize_title(value)
+            if not key:
+                continue
             self._suppressed_no_result_titles[key] = item
             self._suppressed_followup_titles[key] = item
 
@@ -646,11 +669,20 @@ class CloudPilotBridge(_PluginBase):
         }
         if not self._suppressed_followup_titles:
             return False
+        marker_hit = any(
+            any(marker in content for marker in (item.get("markers") or []))
+            for item in self._suppressed_followup_titles.values()
+        )
+        if not marker_hit:
+            return False
         msg_key = self._normalize_title(content)
         for key, item in self._suppressed_followup_titles.items():
             if key and (key in msg_key or msg_key in key):
-                markers = item.get("markers") or []
-                return any(marker in content for marker in markers)
+                return True
+        if "已添加订阅" in content:
+            # MP 的订阅完成卡片有时只保留规范化媒体名，和下载前标题不完全一致。
+            # 只在短时间内已有 CP 接管记录且消息明确是订阅完成时静默。
+            return True
         return False
 
     def _records(self) -> list[dict]:
@@ -817,7 +849,7 @@ class CloudPilotBridge(_PluginBase):
         media = getattr(context, "media_info", None)
         notice = decision.get("notification") if isinstance(decision.get("notification"), dict) else {}
         title = notice.get("title") or decision.get("title") or getattr(media, "title", "") or "未知资源"
-        message = notice.get("text") or self._success_notice_text(decision) or "CloudPilot 已完成资源转存，MoviePilot 不再重复下载"
+        message = self._notification_text(notice, decision) or self._success_notice_text(decision) or "CloudPilot 已完成资源转存，MoviePilot 不再重复下载"
         image = notice.get("image") or self._media_image(media)
         link = notice.get("link") or ""
         try:
@@ -919,3 +951,30 @@ class CloudPilotBridge(_PluginBase):
         if message:
             return f"{prefix}{message}"
         return f"{prefix}完成转存"
+
+    @staticmethod
+    def _notification_text(notice: dict, decision: dict) -> str:
+        text = notice.get("text") or ""
+        if text and all(label in text for label in ("资源：", "网盘：", "位置：")):
+            return text
+        resource = notice.get("resource_title") or decision.get("title") or ""
+        media = notice.get("media_title") or resource
+        disk = notice.get("disk_type") or decision.get("disk_type") or ""
+        path = notice.get("save_path") or notice.get("full_save_path") or decision.get("save_path") or decision.get("target_dir") or ""
+        source = notice.get("source") or decision.get("source") or "CloudPilot"
+        task = notice.get("task_id") or decision.get("task_id") or ""
+        lines = []
+        if resource:
+            lines.append(f"资源：{resource}")
+        if media and media != resource:
+            lines.append(f"媒体：{media}")
+        if disk:
+            lines.append(f"网盘：{disk}")
+        if path:
+            path_text = str(path)
+            lines.append(f"位置：{path_text if path_text.startswith('/') else '/' + path_text}")
+        if source:
+            lines.append(f"搜索来源：{source}")
+        if task:
+            lines.append(f"任务：{task}")
+        return "\n".join(lines) or text
