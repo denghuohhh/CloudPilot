@@ -16,7 +16,7 @@ class CloudPilotBridge(_PluginBase):
     plugin_name = "CloudPilot Bridge"
     plugin_desc = "让 MoviePilot 在下载前按 CP 优先、并行双轨或 MP 优先模式协同 CloudPilot。"
     plugin_icon = "https://raw.githubusercontent.com/denghuohhh/CloudPilot/main/icon.png"
-    plugin_version = "1.4.2"
+    plugin_version = "1.4.5"
     plugin_author = "CloudPilot"
     plugin_order = 15
     auth_level = 1
@@ -25,6 +25,10 @@ class CloudPilotBridge(_PluginBase):
     _active_plugin: Optional["CloudPilotBridge"] = None
     _message_hook_installed = False
     _original_chain_post_message = None
+    _subscribe_hook_installed = False
+    _original_subscribe_add = None
+    _search_hook_installed = False
+    _original_search_process = None
 
     def init_plugin(self, config: dict = None):
         config = config or {}
@@ -54,6 +58,7 @@ class CloudPilotBridge(_PluginBase):
         self._recent: Dict[str, datetime] = {}
         self._suppressed_no_result_titles: Dict[str, dict] = {}
         self._suppressed_followup_titles: Dict[str, dict] = {}
+        self._original_contexts: Dict[str, dict] = {}
         type(self)._active_plugin = self
         self._install_message_hook()
 
@@ -239,7 +244,7 @@ class CloudPilotBridge(_PluginBase):
                                     {"component": "VCardTitle", "text": "桥接状态"},
                                     {
                                         "component": "VCardText",
-                                        "text": f"{status_text}\n工作模式：{work_mode_text}\n介入点：下载前 ResourceDownload\n策略：{mode_text}\nCP 地址：{self._cloudpilot_url or '未配置'}\n记录：{len(records)} 条",
+                                        "text": f"{status_text}\n工作模式：{work_mode_text}\n介入点：CP优先替换资源列表 + 下载前 ResourceDownload\n策略：{mode_text}\nCP 地址：{self._cloudpilot_url or '未配置'}\n记录：{len(records)} 条",
                                     },
                                 ],
                             }
@@ -335,6 +340,42 @@ class CloudPilotBridge(_PluginBase):
             return cls._original_chain_post_message(chain_self, message, *args, **kwargs)
 
         ChainBase.post_message = patched_post_message
+        try:
+            from app.chain.search import SearchChain
+        except Exception as err:
+            logger.warning(f"CloudPilot Bridge 安装搜索结果替换钩子失败：{err}")
+        else:
+            cls._original_search_process = SearchChain.process
+
+            def patched_search_process(search_self, mediainfo=None, *args, **kwargs):
+                plugin = cls._active_plugin
+                if plugin:
+                    contexts = plugin._replace_search_results_with_cp(search_self, mediainfo, args, kwargs)
+                    if contexts is not None:
+                        return contexts
+                return cls._original_search_process(search_self, mediainfo, *args, **kwargs)
+
+            SearchChain.process = patched_search_process
+            cls._search_hook_installed = True
+
+        try:
+            from app.chain.subscribe import SubscribeChain
+        except Exception as err:
+            logger.warning(f"CloudPilot Bridge 安装订阅拦截钩子失败：{err}")
+            cls._message_hook_installed = True
+            return
+
+        cls._original_subscribe_add = SubscribeChain.add
+
+        def patched_subscribe_add(subscribe_self, title: str, year: str, *args, **kwargs):
+            plugin = cls._active_plugin
+            if plugin and plugin._should_block_mp_subscription(title=title, year=year, kwargs=kwargs):
+                logger.info(f"CloudPilot Bridge 已阻止 MP 后续订阅记录生成：{title} ({year or ''})")
+                return None, "CloudPilot 已完成转存，阻止 MoviePilot 生成后续订阅记录"
+            return cls._original_subscribe_add(subscribe_self, title, year, *args, **kwargs)
+
+        SubscribeChain.add = patched_subscribe_add
+        cls._subscribe_hook_installed = True
         cls._message_hook_installed = True
 
     def api_test(self) -> dict:
@@ -393,8 +434,54 @@ class CloudPilotBridge(_PluginBase):
     def handle_resource_selection(self, event: Event):
         if not self.get_state():
             return
-        # CloudPilot 只在下载前做最终决策；资源选择阶段不再接管，避免影响 MP 原生搜索和筛选。
-        return
+        if self._work_mode != "cp_first":
+            return
+        event_data = event.event_data
+        contexts = list(getattr(event_data, "contexts", None) or [])
+        if not contexts:
+            return
+        started = perf_counter()
+        payload: dict[str, Any] = {}
+        title = "未知资源"
+        try:
+            origin = str(getattr(event_data, "origin", None) or "ResourceSelection")
+            payload = self._build_payload(contexts[0], origin=f"mp-resource-selection:{origin}")
+            title = payload.get("title") or title
+            cp_result = self._request_cp(payload, endpoint="/api/mp/resources/search")
+            data = cp_result.get("data") or {}
+            items = data.get("items") if isinstance(data, dict) else []
+            if not (cp_result.get("ok") and data.get("handled") and isinstance(items, list) and items):
+                self._append_record(
+                    f"mp-resource-selection:{origin}",
+                    title,
+                    "selection-passed",
+                    data.get("message") if isinstance(data, dict) else cp_result.get("message", "CloudPilot 未返回候选资源"),
+                    payload=payload,
+                    response=cp_result,
+                    started=started,
+                )
+                return
+            session_key = self._selection_key(payload)
+            self._remember_original_contexts(session_key, contexts)
+            cp_contexts = self._build_cp_candidate_contexts(contexts[0], items, payload, session_key)
+            if not cp_contexts:
+                return
+            event_data.updated = True
+            event_data.updated_contexts = cp_contexts
+            event_data.source = self.plugin_name
+            self._append_record(
+                f"mp-resource-selection:{origin}",
+                title,
+                "selection-handled",
+                data.get("message") or f"CloudPilot 已提供 {len(cp_contexts)} 条候选资源",
+                payload=payload,
+                response=cp_result,
+                started=started,
+            )
+        except Exception as err:
+            message = f"CloudPilot Bridge 替换资源列表异常：{err}"
+            logger.warning(message, exc_info=True)
+            self._append_record("mp-resource-selection", title, "selection-error", message, payload=payload, started=started)
 
     @eventmanager.register(EventType.PluginAction)
     def handle_plugin_action(self, event: Event):
@@ -434,7 +521,31 @@ class CloudPilotBridge(_PluginBase):
         if getattr(event_data, "cancel", False):
             return
         origin = str(getattr(event_data, "origin", None) or "ResourceDownload")
+        if origin.startswith("cloudpilot-fallback"):
+            return
         context = getattr(event_data, "context", None)
+        if self._is_cloudpilot_candidate_context(context):
+            decision = self._decide_selected_candidate(
+                context=context,
+                episodes=getattr(event_data, "episodes", None),
+                origin=f"mp-selected-cp-resource:{origin}",
+            )
+            if decision.get("handled"):
+                event_data.cancel = True
+                event_data.source = self.plugin_name
+                event_data.reason = decision.get("message") or "CloudPilot 已转存选中的资源"
+                self._notify_handled(decision=decision, context=context, origin=origin)
+                return
+            self._notify_fallback(decision=decision, title=self._candidate_title(context))
+            fallback_started = self._download_original_fallback(context, event_data, decision)
+            event_data.cancel = True
+            event_data.source = self.plugin_name
+            event_data.reason = (
+                "CloudPilot 未完成转存，已交给 MoviePilot 兜底下载"
+                if fallback_started
+                else decision.get("message") or "CloudPilot 未完成转存，已阻止无效候选进入 MoviePilot 下载"
+            )
+            return
         decision = self._decide(
             context=context,
             episodes=getattr(event_data, "episodes", None),
@@ -515,6 +626,59 @@ class CloudPilotBridge(_PluginBase):
             self._append_record(origin or "event", title, "download-error", message, payload=payload, started=started)
             return {"handled": False, "message": message}
 
+    def _decide_selected_candidate(self, context: Any, episodes: Any = None, origin: Optional[str] = None) -> dict:
+        started = perf_counter()
+        title = self._candidate_title(context) or "未知资源"
+        payload: dict[str, Any] = {}
+        try:
+            payload = self._build_payload(context, episodes, origin)
+            torrent = getattr(context, "torrent_info", None)
+            candidate = getattr(torrent, "_cloudpilot_candidate", None) or {}
+            if not candidate:
+                return {"handled": False, "message": "缺少 CloudPilot 候选资源"}
+            payload["candidate"] = candidate
+            payload["candidate_index"] = candidate.get("index") or 0
+            payload["candidate_total"] = candidate.get("total") or 0
+            cache_key = self._cache_key(payload)
+            if self._recent_hit(cache_key):
+                message = "CloudPilot 已在本轮处理过该资源，跳过重复候选"
+                self._append_record(origin or "event", payload.get("title") or title, "selected-handled", message, payload=payload, started=started)
+                return {"handled": True, "cancel_mp": True, "suppress_mp_notification": True, "message": message}
+            cp_result = self._request_cp(payload, endpoint="/api/mp/resources/transfer")
+            data = cp_result.get("data") or {}
+            handled = bool(cp_result.get("ok") and data.get("handled"))
+            if handled:
+                message = data.get("message") or "CloudPilot 已转存选中的资源"
+                self._remember_hit(cache_key)
+                self._remember_suppressed_followup_title(
+                    payload.get("title") or title,
+                    notice=self._conversation_success_notice(data),
+                    markers=("未搜索到需要的资源", "已添加订阅", "开始下载"),
+                    decision=data,
+                )
+                action = "selected-handled"
+            elif cp_result.get("ok"):
+                message = data.get("message") or "CloudPilot 未完成转存，MoviePilot 将兜底下载"
+                action = "selected-passed"
+            else:
+                message = cp_result.get("message") or "CloudPilot 调用失败，MoviePilot 将兜底下载"
+                action = "selected-error"
+            self._append_record(
+                origin or "event",
+                payload.get("title") or title,
+                action,
+                message,
+                payload=payload,
+                response=cp_result,
+                started=started,
+            )
+            return data if cp_result.get("ok") else {"handled": False, "message": message}
+        except Exception as err:
+            message = f"CloudPilot Bridge 处理选中候选异常：{err}"
+            logger.warning(message, exc_info=True)
+            self._append_record(origin or "event", title, "selected-error", message, payload=payload, started=started)
+            return {"handled": False, "message": message}
+
     def _build_payload(self, context: Any, episodes: Any = None, origin: Optional[str] = None) -> dict[str, Any]:
         if not context:
             raise ValueError("缺少资源上下文")
@@ -548,6 +712,198 @@ class CloudPilotBridge(_PluginBase):
                 "cancel_only_on_success": self._cancel_only_on_success,
             },
         }
+
+    def _replace_search_results_with_cp(self, search_chain: Any, mediainfo: Any, args: tuple, kwargs: dict) -> Optional[list[Any]]:
+        if not self.get_state() or self._work_mode != "cp_first":
+            return None
+        if not mediainfo:
+            return None
+        keyword = kwargs.get("keyword") if isinstance(kwargs, dict) else None
+        if keyword is None and args:
+            keyword = args[0]
+        title = (
+            str(keyword or "").strip()
+            or str(getattr(mediainfo, "title", None) or getattr(mediainfo, "original_title", None) or "").strip()
+        )
+        if not title:
+            return None
+        started = perf_counter()
+        payload = {
+            "title": title,
+            "year": str(getattr(mediainfo, "year", None) or ""),
+            "tmdb_id": getattr(mediainfo, "tmdb_id", None) or getattr(mediainfo, "tmdbid", None),
+            "media_type": self._media_type(mediainfo),
+            "season": getattr(mediainfo, "season", None),
+            "episodes": [],
+            "origin": "mp-search-chain",
+            "bridge_mode": self._work_mode,
+            "safety": {
+                "fallback_on_error": self._fallback_on_error,
+                "fallback_on_timeout": self._fallback_on_timeout,
+                "cancel_only_on_success": self._cancel_only_on_success,
+            },
+        }
+        try:
+            cp_result = self._request_cp(payload, endpoint="/api/mp/resources/search")
+            data = cp_result.get("data") or {}
+            items = data.get("items") if isinstance(data, dict) else []
+            if not (cp_result.get("ok") and data.get("handled") and isinstance(items, list) and items):
+                self._append_record(
+                    "mp-search-chain",
+                    title,
+                    "search-passed",
+                    data.get("message") if isinstance(data, dict) else cp_result.get("message", "CloudPilot 未返回搜索候选"),
+                    payload=payload,
+                    response=cp_result,
+                    started=started,
+                )
+                return None
+            base_context = self._context_from_mediainfo(mediainfo)
+            session_key = self._selection_key(payload)
+            cp_contexts = self._build_cp_candidate_contexts(base_context, items, payload, session_key)
+            self._append_record(
+                "mp-search-chain",
+                title,
+                "search-handled",
+                data.get("message") or f"CloudPilot 已替换搜索结果：{len(cp_contexts)} 条",
+                payload=payload,
+                response=cp_result,
+                started=started,
+            )
+            return cp_contexts
+        except Exception as err:
+            message = f"CloudPilot Bridge 替换搜索结果异常：{err}"
+            logger.warning(message, exc_info=True)
+            self._append_record("mp-search-chain", title, "search-error", message, payload=payload, started=started)
+            return None
+
+    @staticmethod
+    def _context_from_mediainfo(mediainfo: Any) -> Any:
+        try:
+            from app.core.context import Context
+            from app.core.metainfo import MetaInfo
+        except Exception:
+            return type("CloudPilotContext", (), {"media_info": mediainfo, "meta_info": None, "allowed_episodes": None})()
+        meta = None
+        try:
+            meta = MetaInfo(getattr(mediainfo, "title", "") or getattr(mediainfo, "original_title", "") or "")
+            meta.year = getattr(mediainfo, "year", None)
+            meta.type = getattr(mediainfo, "type", None)
+            if getattr(mediainfo, "season", None) is not None:
+                meta.begin_season = getattr(mediainfo, "season", None)
+        except Exception:
+            meta = None
+        return Context(meta_info=meta, media_info=mediainfo)
+
+    def _build_cp_candidate_contexts(self, base_context: Any, items: list[dict], payload: dict, session_key: str) -> list[Any]:
+        try:
+            from app.core.context import Context, TorrentInfo
+        except Exception as err:
+            logger.warning(f"CloudPilot Bridge 无法构造 CP 候选上下文：{err}")
+            return []
+        contexts = []
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            disk = str(item.get("disk_type") or "").upper() or "CP"
+            source = str(item.get("source") or "CloudPilot")
+            seeders = self._safe_int(item.get("seeders")) or max(1, len(items) - index + 1)
+            torrent = TorrentInfo(
+                site=0,
+                site_name=f"CP·{disk}",
+                title=str(item.get("title") or payload.get("title") or "CloudPilot 资源"),
+                description=self._candidate_description(item),
+                enclosure=f"cloudpilot://candidate/{session_key}/{index}",
+                page_url=item.get("url") or "",
+                size=item.get("size") or 0,
+                seeders=seeders,
+                peers=0,
+                grabs=0,
+                uploadvolumefactor=None,
+                downloadvolumefactor=None,
+                labels=[source],
+                pri_order=max(0, 100 - index),
+                category=item.get("category") or "",
+            )
+            torrent._cloudpilot_candidate = item
+            torrent._cloudpilot_payload = payload
+            torrent._cloudpilot_original_key = session_key
+            context = Context(
+                meta_info=getattr(base_context, "meta_info", None),
+                media_info=getattr(base_context, "media_info", None),
+                torrent_info=torrent,
+                resource_source="plugin",
+                match_source="plugin",
+                candidate_recognized=True,
+                media_info_is_target=True,
+                allowed_episodes=getattr(base_context, "allowed_episodes", None),
+            )
+            context._cloudpilot_original_key = session_key
+            contexts.append(context)
+        return contexts
+
+    @staticmethod
+    def _candidate_description(item: dict) -> str:
+        parts = []
+        for label, key in (("网盘", "disk_type"), ("来源", "source"), ("质量", "quality"), ("大小", "size")):
+            value = item.get(key)
+            if value:
+                parts.append(f"{label}：{value}")
+        return " / ".join(parts)
+
+    @staticmethod
+    def _is_cloudpilot_candidate_context(context: Any) -> bool:
+        torrent = getattr(context, "torrent_info", None)
+        return bool(getattr(torrent, "_cloudpilot_candidate", None))
+
+    @staticmethod
+    def _candidate_title(context: Any) -> str:
+        torrent = getattr(context, "torrent_info", None)
+        media = getattr(context, "media_info", None)
+        return str(getattr(torrent, "title", None) or getattr(media, "title", None) or "")
+
+    @staticmethod
+    def _safe_int(value: Any) -> int:
+        try:
+            return int(float(str(value).strip()))
+        except Exception:
+            return 0
+
+    def _selection_key(self, payload: dict) -> str:
+        return self._cache_key({**payload, "origin": "selection"})
+
+    def _remember_original_contexts(self, session_key: str, contexts: list[Any]):
+        now = datetime.utcnow()
+        self._original_contexts = {
+            key: value for key, value in self._original_contexts.items()
+            if now - value.get("time", now) < timedelta(minutes=10)
+        }
+        self._original_contexts[session_key] = {"time": now, "contexts": contexts}
+
+    def _download_original_fallback(self, context: Any, event_data: Any, decision: dict) -> bool:
+        if self._work_mode != "cp_first":
+            return False
+        session_key = getattr(context, "_cloudpilot_original_key", "") or getattr(getattr(context, "torrent_info", None), "_cloudpilot_original_key", "")
+        originals = (self._original_contexts.get(session_key) or {}).get("contexts") or []
+        if not originals:
+            return False
+        try:
+            from app.chain.download import DownloadChain
+            options = getattr(event_data, "options", None) or {}
+            DownloadChain().download_single(
+                originals[0],
+                episodes=getattr(event_data, "episodes", None),
+                channel=getattr(event_data, "channel", None),
+                source="cloudpilot-fallback",
+                downloader=getattr(event_data, "downloader", None),
+                save_path=options.get("save_path"),
+                userid=options.get("userid"),
+                username=options.get("username"),
+            )
+            return True
+        except Exception as err:
+            logger.warning(f"CloudPilot Bridge 触发 MoviePilot 兜底下载失败：{err}", exc_info=True)
+            return False
 
     def _request_cp(self, payload: dict, endpoint: str = "/api/mp/decision/download") -> dict:
         try:
@@ -685,6 +1041,30 @@ class CloudPilotBridge(_PluginBase):
             return True
         return False
 
+    def _should_block_mp_subscription(self, title: str, year: str = "", kwargs: Optional[dict] = None) -> bool:
+        if not self.get_state() or self._work_mode != "cp_first":
+            return False
+        now = datetime.utcnow()
+        self._suppressed_followup_titles = {
+            k: v for k, v in self._suppressed_followup_titles.items()
+            if now - v.get("time", now) < timedelta(minutes=5)
+        }
+        if not self._suppressed_followup_titles:
+            return False
+        kwargs = kwargs or {}
+        pieces = [title or "", year or ""]
+        for key in ("tmdbid", "doubanid", "bangumiid", "mediaid", "season"):
+            value = kwargs.get(key)
+            if value not in (None, ""):
+                pieces.append(str(value))
+        subscribe_key = self._normalize_title(" ".join(pieces))
+        if not subscribe_key:
+            return False
+        for key in self._suppressed_followup_titles:
+            if key and (key in subscribe_key or subscribe_key in key):
+                return True
+        return False
+
     def _records(self) -> list[dict]:
         data = self.get_data(self._DATA_KEY) or []
         return data if isinstance(data, list) else []
@@ -742,6 +1122,7 @@ class CloudPilotBridge(_PluginBase):
             "disk_type": data.get("disk_type") if isinstance(data, dict) else "",
             "resource_status": data.get("resource_status") if isinstance(data, dict) else "",
             "notification": data.get("notification") if isinstance(data, dict) else {},
+            "count": data.get("count") if isinstance(data, dict) else 0,
             "suppress_mp_notification": data.get("suppress_mp_notification") if isinstance(data, dict) else False,
             "message": response.get("message") or (data.get("message") if isinstance(data, dict) else ""),
         }
@@ -823,6 +1204,15 @@ class CloudPilotBridge(_PluginBase):
             "download-hybrid-handled": "并行双轨：CP 已转存，MP 继续下载",
             "download-passed": "下载前：CP 未接管，MP 继续下载",
             "download-error": "下载前：CP 调用异常，MP 继续下载",
+            "selection-handled": "资源选择：已替换为 CP 候选列表",
+            "selection-passed": "资源选择：CP 未替换，保留 MP 列表",
+            "selection-error": "资源选择：CP 候选列表异常",
+            "search-handled": "搜索结果：已替换为 CP 候选列表",
+            "search-passed": "搜索结果：CP 未替换，保留 MP 搜索",
+            "search-error": "搜索结果：CP 替换异常",
+            "selected-handled": "选中资源：CP 已转存，MP 中止下载",
+            "selected-passed": "选中资源：CP 未完成，MP 兜底下载",
+            "selected-error": "选中资源：CP 调用异常，MP 兜底下载",
             "pre-handled": "CP 已前置接管，MP 跳过站点搜索",
             "pre-passed": "CP 未接管，MP 继续站点搜索",
             "handled": "CP 已接管，MP 中止下载",

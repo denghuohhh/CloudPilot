@@ -36,6 +36,11 @@ class MPDecisionSearchRequest(BaseModel):
     origin: str = ''
     bridge_mode: str = ''
     safety: dict = {}
+
+class MPResourceTransferRequest(MPDecisionSearchRequest):
+    candidate: dict = {}
+    candidate_index: int = 0
+    candidate_total: int = 0
 class MediaRecognizeRequest(BaseModel):
     title: str
     subtitle: str = ''
@@ -648,6 +653,53 @@ def choose_mp_candidate(results: list[dict], payload: MPDecisionSearchRequest, s
     candidates = choose_mp_candidates(results, payload, session, user, limit=1)
     return candidates[0] if candidates else None
 
+def mp_candidate_public_item(item: dict, payload: MPDecisionSearchRequest, media_object: dict | None = None, index: int = 0, total: int = 0) -> dict:
+    raw = item.get('raw') or {}
+    disk = (item.get('disk_type') or raw.get('disk_type') or raw.get('disk') or '').lower()
+    title = item.get('title') or raw.get('title') or raw.get('note') or payload.title
+    source_name = (
+        item.get('source')
+        or raw.get('source')
+        or raw.get('site')
+        or raw.get('provider')
+        or raw.get('channel')
+        or 'CloudPilot'
+    )
+    size = item.get('size') or raw.get('size') or raw.get('volume') or ''
+    quality = item.get('quality') or raw.get('quality') or raw.get('resolution') or ''
+    seeders = raw.get('seeders') or raw.get('seed') or raw.get('seeder') or item.get('seeders') or 0
+    url = item.get('url') or raw.get('url') or raw.get('link') or raw.get('share_url') or ''
+    password = item.get('password') or raw.get('password') or raw.get('pwd') or raw.get('code') or ''
+    public_item = {
+        **item,
+        'index': index,
+        'total': total,
+        'title': title,
+        'disk_type': disk,
+        'source': source_name,
+        'size': size,
+        'quality': quality,
+        'seeders': seeders,
+        'url': url,
+        'password': password,
+        'media_type': payload.media_type or item.get('media_type') or '',
+        'category': (media_object or {}).get('category') or item.get('category') or '',
+        'year': payload.year or item.get('year') or '',
+        'tmdb_id': payload.tmdb_id or item.get('tmdb_id'),
+        'media_object': media_object or item.get('media_object') or {},
+    }
+    public_item['raw'] = {
+        **raw,
+        'source': source_name,
+        'size': size,
+        'quality': quality,
+        'seeders': seeders,
+        'match_title': payload.title,
+        'candidate_index': index,
+        'candidate_total': total,
+    }
+    return public_item
+
 def record_mp_bridge_log(
     session: Session,
     user: User,
@@ -807,8 +859,8 @@ def bridge_status_data(user: User, session: Session) -> dict:
         'mode': mode,
         'mode_label': bridge_mode_label(mode),
         'controlled_by': 'moviepilot_plugin',
-        'hook': 'ResourceDownload',
-        'forbidden_hooks': ['SearchChain', 'ResourceSelection'],
+        'hook': 'ResourceSelection + ResourceDownload',
+        'forbidden_hooks': ['SearchChain'],
         'safety': safety,
         'cloudpilot_url': get_setting(session, user.id, 'cloudpilot_public_url', '') or '',
         'api_key_configured': bool(get_setting(session, user.id, 'mp_api_key', '')),
@@ -1001,6 +1053,137 @@ async def media_recognize(payload: MediaRecognizeRequest, user: User=Depends(cur
         media = await enrich_media_artwork_by_tmdb_id(session, user, media, payload.tmdb_id, payload.media_type)
     provider = 'moviepilot' if (get_setting(session, user.id, 'use_moviepilot_recognition', 'false') or '').strip().lower() == 'true' else (get_setting(session, user.id, 'recognition_provider', 'tmdb') or 'tmdb')
     return {'ok': True, 'provider': provider, 'media_object': media}
+
+async def mp_payload_media_object(payload: MPDecisionSearchRequest, user: User, session: Session, candidate: dict | None = None) -> dict:
+    raw = (candidate or {}).get('raw') or {}
+    media = await recognize_media_object(
+        session,
+        user,
+        payload.title,
+        fallback=classify_resource(title=payload.title, note=raw.get('note') or raw.get('title') or '', source=raw.get('source') or '')
+    )
+    if payload.tmdb_id:
+        media['tmdb_id'] = payload.tmdb_id
+    if payload.year and not media.get('year'):
+        media['year'] = payload.year
+    if payload.media_type and not media.get('media_type'):
+        media['media_type'] = normalize_media_type_value(payload.media_type)
+    if payload.season and not media.get('season'):
+        media['season'] = payload.season
+    if payload.episodes and not media.get('episode'):
+        media['episode'] = payload.episodes[0]
+    return await enrich_media_artwork_by_tmdb_id(session, user, media, payload.tmdb_id, payload.media_type)
+
+async def save_mp_candidate(
+    payload: MPDecisionSearchRequest,
+    candidate: dict,
+    user: User,
+    session: Session,
+    media_object: dict | None = None,
+):
+    raw = candidate.get('raw') or {}
+    media_object = media_object or await mp_payload_media_object(payload, user, session, candidate)
+    disk = (candidate.get('disk_type') or raw.get('disk_type') or '').lower()
+    save_payload = SaveRequest(
+        title=candidate.get('title') or raw.get('title') or raw.get('note') or payload.title,
+        disk_type=disk,
+        share_url=candidate.get('url') or raw.get('url') or raw.get('link') or raw.get('share_url') or '',
+        share_code=candidate.get('password') or raw.get('password') or raw.get('pwd') or raw.get('code') or '',
+        media_type=payload.media_type or candidate.get('media_type') or '',
+        category=media_object.get('category') or candidate.get('category') or '',
+        match_title=payload.title,
+        raw={**raw, 'mp': payload.model_dump(), 'match_title': payload.title, 'media_object': dict(media_object)},
+        media_object=dict(media_object),
+    )
+    if not save_payload.share_url:
+        raise ValueError('缺少分享链接')
+    task = await create_save_task_from_item(save_payload, user, session)
+    return task, media_object, raw
+
+@app.post('/api/mp/resources/search')
+async def mp_resources_search(payload: MPDecisionSearchRequest, user: User=Depends(get_mp_user), session: Session=Depends(get_session)):
+    started_at = datetime.utcnow()
+    keyword = (payload.title or '').strip()
+    mode = request_bridge_mode(payload, session, user.id)
+    if not keyword:
+        return record_mp_bridge_log(session, user, payload, {'handled': False, 'items': [], 'message': '缺少标题'}, 'selection-skip-empty-title', started_at)
+    if mode != 'cp_first':
+        return record_mp_bridge_log(session, user, payload, {'handled': False, 'items': [], 'message': f'{bridge_mode_label(mode)} 不替换 MoviePilot 资源列表'}, 'selection-pass-mode', started_at)
+    provider = PanSouProvider(get_setting(session, user.id, 'pansou_base_url', ''))
+    try:
+        results = await provider.search(keyword)
+    except Exception as e:
+        return record_mp_bridge_log(session, user, payload, {'handled': False, 'items': [], 'message': f'CloudPilot 搜索失败：{e}'}, 'selection-search-error', started_at)
+    candidates = choose_mp_candidates(results, payload, session, user, limit=8)
+    if not candidates:
+        return record_mp_bridge_log(session, user, payload, {'handled': False, 'items': [], 'message': 'CloudPilot 未找到可转存资源'}, 'selection-no-candidate', started_at)
+    media_object = await mp_payload_media_object(payload, user, session, candidates[0])
+    items = [
+        mp_candidate_public_item(item, payload, media_object=media_object, index=index, total=len(candidates))
+        for index, item in enumerate(candidates, start=1)
+    ]
+    return record_mp_bridge_log(
+        session,
+        user,
+        payload,
+        {
+            'handled': True,
+            'items': items,
+            'count': len(items),
+            'media_object': media_object,
+            'message': f'CloudPilot 找到 {len(items)} 条可转存资源，已替换 MoviePilot 资源列表',
+        },
+        'selection-handled',
+        started_at,
+    )
+
+@app.post('/api/mp/resources/transfer')
+async def mp_resource_transfer(payload: MPResourceTransferRequest, user: User=Depends(get_mp_user), session: Session=Depends(get_session)):
+    started_at = datetime.utcnow()
+    mode = request_bridge_mode(payload, session, user.id)
+    candidate = payload.candidate or {}
+    if mode == 'mp_first':
+        return record_mp_bridge_log(session, user, payload, bridge_response(False, 'MP 优先模式：CloudPilot 不介入', mode=mode, mode_label=bridge_mode_label(mode), cancel_mp=False), 'selected-mp-first', started_at)
+    if not candidate:
+        return record_mp_bridge_log(session, user, payload, bridge_response(False, '缺少 CloudPilot 候选资源，已交回 MoviePilot', mode=mode, mode_label=bridge_mode_label(mode), cancel_mp=False), 'selected-missing-candidate', started_at)
+    try:
+        media_object = await mp_payload_media_object(payload, user, session, candidate)
+        task, media_object, raw = await save_mp_candidate(payload, candidate, user, session, media_object)
+        if task.status != 'success':
+            failures = [f'{candidate.get("title") or payload.title}：{task.message or "转存失败"}']
+            return record_mp_bridge_log(
+                session,
+                user,
+                payload,
+                bridge_response(False, f'CloudPilot 指定资源转存失败：{task.message or "转存失败"}', task, media_object=media_object, fallback_notification=bridge_fallback_notification_payload(media_object, failures, 1), mode=mode, mode_label=bridge_mode_label(mode), cancel_mp=False, attempted_candidates=1, skipped_candidates=failures),
+                'selected-save-failed',
+                started_at,
+            )
+        category = media_object.get('category') or '未分类'
+        target_dir = task.target_dir or ''
+        save_path = f'{target_dir.rstrip("/")}/{category}' if target_dir else category
+        notification = bridge_notification_payload(task, media_object=media_object, raw=raw, source_item=candidate)
+        cancel_mp = mode == 'cp_first'
+        return record_mp_bridge_log(
+            session,
+            user,
+            payload,
+            bridge_response(True, f'CloudPilot 已转存到{task.disk_type}网盘：{save_path}', task, media_object=media_object, notification=notification, mode=mode, mode_label=bridge_mode_label(mode), cancel_mp=cancel_mp, display_status='CP 已完成资源转存，MoviePilot 不再重复下载' if cancel_mp else '并行双轨完成：CP 已转存，MoviePilot 继续原生下载', attempted_candidates=1, skipped_candidates=[]),
+            'selected-handled' if cancel_mp else 'selected-hybrid-handled',
+            started_at,
+        )
+    except Exception as e:
+        media_object = await mp_payload_media_object(payload, user, session, candidate)
+        failures = [f'{candidate.get("title") or payload.title}：{e}']
+        return record_mp_bridge_log(
+            session,
+            user,
+            payload,
+            bridge_response(False, f'CloudPilot 指定资源转存异常：{e}', media_object=media_object, fallback_notification=bridge_fallback_notification_payload(media_object, failures, 1), mode=mode, mode_label=bridge_mode_label(mode), cancel_mp=False, attempted_candidates=1, skipped_candidates=failures),
+            'selected-error',
+            started_at,
+        )
+
 async def handle_mp_decision(payload: MPDecisionSearchRequest, user: User, session: Session, stage: str = 'download'):
     started_at = datetime.utcnow()
     keyword=(payload.title or '').strip()
